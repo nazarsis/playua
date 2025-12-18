@@ -250,8 +250,9 @@
     var fname = safeName((String(file.path||'').split('/').pop()||title||'video')) + '.mkv';
     // TorrServer index is 1-based for /stream endpoint
     var idx = 1;
-    if (file && typeof file.id!=='undefined'){
-      var n = Number(file.id);
+    if (file){
+      var fid = (typeof file.id!=='undefined') ? file.id : (typeof file.Id!=='undefined' ? file.Id : null);
+      var n = Number(fid);
       idx = isNaN(n) ? 1 : (n + 1);
     }
     var url = baseForStream + '/stream/' + encodeURIComponent(fname) + '?link=' + encodeURIComponent(hash) + '&index=' + idx + '&play=1';
@@ -649,6 +650,10 @@
         var files = resp.files || [];
         if(!files.length) continue;
         var vids = files.filter(function(x){ return looksLikeVideo(x.path) && Number(x.length||0) >= MIN_EP_BYTES; });
+        if(!vids.length){
+          // Fallback for smaller episode sizes (SD/short episodes).
+          vids = files.filter(function(x){ return looksLikeVideo(x.path) && Number(x.length||0) > 0; });
+        }
         if(!vids.length) continue;
 
         var folder = topFolderFromFiles(vids) || rel.title || 'Реліз';
@@ -657,6 +662,7 @@
         for(var fi=0;fi<vids.length;fi++){
           var f = vids[fi];
           var parsed = parseEpisodeNum(f.path, sn);
+          if (parsed.season && parsed.season !== sn) continue;
           var ep = parsed.ep||0; if(!ep) continue;
           var size = Number(f.length||0);
           var existedIndex = -1;
@@ -748,11 +754,30 @@
       if (added.hash) linkParam = added.hash;
     } catch(e){ linkParam = addLink; }
 
+    // Try to select the largest video file to avoid trailers/samples in multi-file torrents.
+    var selectedFile = null;
+    try{
+      var resp = await tsFiles(base, linkParam);
+      var files = (resp && resp.files) || [];
+      var vids = files.filter(function(x){ return looksLikeVideo(x.path) && Number(x.length||0) > 0; });
+      if (vids.length){
+        vids.sort(function(a,b){ return Number(b.length||0) - Number(a.length||0); });
+        selectedFile = vids[0];
+      }
+    }catch(e){}
+
     noty('Запускаю відтворення…');
     closeAllPlayUaModals();
     var baseForStream = tsBaseForStream();
-    var fname = safeName(meta.title||'video') + '.mkv';
-    var url = baseForStream + '/stream/' + encodeURIComponent(fname) + '?link=' + encodeURIComponent(linkParam) + '&index=1&play=1';
+    var baseName = selectedFile && selectedFile.path ? String(selectedFile.path).split('/').pop() : (meta.title||'video');
+    var fname = safeName(baseName) + '.mkv';
+    var idx = 1;
+    if (selectedFile){
+      var fid = (typeof selectedFile.id!=='undefined') ? selectedFile.id : (typeof selectedFile.Id!=='undefined' ? selectedFile.Id : null);
+      var n = Number(fid);
+      if (!isNaN(n)) idx = n + 1;
+    }
+    var url = baseForStream + '/stream/' + encodeURIComponent(fname) + '?link=' + encodeURIComponent(linkParam) + '&index=' + idx + '&play=1';
     var qAuth = tsStreamAuthQuery(); if (qAuth) url += qAuth;
     try{
       if (window.Lampa && Lampa.Player && typeof Lampa.Player.play==='function'){
